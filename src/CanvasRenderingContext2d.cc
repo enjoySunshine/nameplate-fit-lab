@@ -2446,11 +2446,22 @@ Context2d::paintText(const Napi::CallbackInfo& info, bool stroke) {
   double x = args[0] - layout.anchorX;
   double y = args[1] + layout.anchorY;
 
+  // Only compress horizontally; the font size (and therefore the text
+  // height) must stay unchanged. The scale has to be applied around the
+  // text's anchor point (args[0]), otherwise the alignment point -- the
+  // center for textAlign="center", the right edge for "right" -- drifts
+  // away from the given x coordinate. Scaling around the origin would
+  // shift the text by anchorX * (1 - scaled_by) towards x = 0.
+  double scaled_by = 1.0;
   if (argsNum == 3) {
     if (args[2] <= 0) return;
-    double scaled_by = get_text_scale(layout, args[2]);
-    cairo_save(context());
-    cairo_scale(context(), scaled_by, 1);
+    scaled_by = get_text_scale(layout, args[2]);
+    if (scaled_by != 1.0) {
+      cairo_save(context());
+      cairo_translate(context(), args[0], 0);
+      cairo_scale(context(), scaled_by, 1);
+      cairo_translate(context(), -args[0], 0);
+    }
   }
 
   for (GlyphRun& run : layout.runs) {
@@ -2517,7 +2528,7 @@ Context2d::paintText(const Napi::CallbackInfo& info, bool stroke) {
     cairo_font_face_destroy(crface);
   }
 
-  if (argsNum == 3) {
+  if (scaled_by != 1.0) {
     cairo_restore(context());
   }
 }

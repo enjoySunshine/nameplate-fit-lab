@@ -1154,6 +1154,176 @@ describe('Canvas', function () {
     })
   })
 
+  describe('Context2d#fillText() maxWidth', function () {
+    // Returns the pixel-column/row span of all non-transparent pixels.
+    function inkBounds (canvas) {
+      const ctx = canvas.getContext('2d')
+      const { width, height, data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      const bounds = { minX: width, maxX: -1, minY: height, maxY: -1 }
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          if (data[(y * width + x) * 4 + 3] > 0) {
+            if (x < bounds.minX) bounds.minX = x
+            if (x > bounds.maxX) bounds.maxX = x
+            if (y < bounds.minY) bounds.minY = y
+            if (y > bounds.maxY) bounds.maxY = y
+          }
+        }
+      }
+      bounds.centerX = (bounds.minX + bounds.maxX) / 2
+      return bounds
+    }
+
+    function draw (align, x, maxWidth) {
+      const canvas = createCanvas(300, 100)
+      const ctx = canvas.getContext('2d')
+      ctx.font = '20px sans-serif'
+      ctx.textBaseline = 'alphabetic'
+      ctx.textAlign = align
+      ctx.fillStyle = '#000'
+      if (maxWidth === undefined) {
+        ctx.fillText('HELLO', x, 30)
+      } else {
+        ctx.fillText('HELLO', x, 30, maxWidth)
+      }
+      return inkBounds(canvas)
+    }
+
+    it('measures the natural HELLO run at about 65.58', function () {
+      const ctx = createCanvas(1, 1).getContext('2d')
+      ctx.font = '20px sans-serif'
+      assertApprox(ctx.measureText('HELLO').width, 65.58, 1.0)
+    })
+
+    it('keeps ink at 69..131 centered on 100 without a width limit', function () {
+      const b = draw('center', 100)
+      assertApprox(b.minX, 69, 1.5)
+      assertApprox(b.maxX, 131, 1.5)
+      assertApprox(b.centerX, 100, 1.5)
+      assertApprox(b.minY, 15, 1.5)
+      assertApprox(b.maxY, 29, 1.5)
+    })
+
+    it('does not move text when maxWidth is wider than the text', function () {
+      const b = draw('center', 100, 200)
+      assertApprox(b.minX, 69, 1.5)
+      assertApprox(b.maxX, 131, 1.5)
+      assertApprox(b.centerX, 100, 1.5)
+      assertApprox(b.minY, 15, 1.5)
+      assertApprox(b.maxY, 29, 1.5)
+    })
+
+    it('compresses centered text into 40 while keeping the center on 100 and the height', function () {
+      const b = draw('center', 100, 40)
+      assertApprox(b.minX, 81, 1.5)
+      assertApprox(b.maxX, 119, 1.5)
+      assertApprox(b.centerX, 100, 1.5)
+      // Only the width is squashed: the glyph body stays on rows 15..29.
+      assertApprox(b.minY, 15, 1.5)
+      assertApprox(b.maxY, 29, 1.5)
+    })
+
+    it('keeps left aligned text pinned to x=0 when compressed into 40', function () {
+      const b = draw('left', 0, 40)
+      assertApprox(b.minX, 1, 1.5)
+      assertApprox(b.maxX, 39, 1.5)
+      assertApprox(b.minY, 15, 1.5)
+      assertApprox(b.maxY, 29, 1.5)
+    })
+
+    it('keeps the left edge at 101 when left aligned text starts at 100', function () {
+      const b = draw('left', 100, 40)
+      assertApprox(b.minX, 101, 1.5)
+      assertApprox(b.maxX, 139, 1.5)
+      assertApprox(b.minY, 15, 1.5)
+      assertApprox(b.maxY, 29, 1.5)
+    })
+
+    it('keeps the right edge at 99 when right aligned text is pinned at 100', function () {
+      const b = draw('right', 100, 40)
+      assertApprox(b.minX, 61, 1.5)
+      assertApprox(b.maxX, 99, 1.5)
+      assertApprox(b.minY, 15, 1.5)
+      assertApprox(b.maxY, 29, 1.5)
+    })
+
+    it('moves compressed text with the center anchor from 100 to 140', function () {
+      const b = draw('center', 140, 40)
+      assertApprox(b.minX, 121, 1.5)
+      assertApprox(b.maxX, 159, 1.5)
+      assertApprox(b.centerX, 140, 1.5)
+      assertApprox(b.minY, 15, 1.5)
+      assertApprox(b.maxY, 29, 1.5)
+    })
+
+    it('re-lays text out from the center when maxWidth changes from 40 to 50', function () {
+      const b = draw('center', 100, 50)
+      assertApprox(b.minX, 76, 1.5)
+      assertApprox(b.maxX, 123, 1.5)
+      assertApprox(b.centerX, 100, 1.5)
+      assertApprox(b.minY, 15, 1.5)
+      assertApprox(b.maxY, 29, 1.5)
+    })
+
+    it('does not squash shapes drawn after the compressed text', function () {
+      const canvas = createCanvas(300, 100)
+      const ctx = canvas.getContext('2d')
+      ctx.font = '20px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#000'
+      ctx.fillText('HELLO', 100, 30, 40)
+      // A 10x10 stamp at (100, 40) must remain exactly 10 pixels wide.
+      ctx.fillStyle = '#f00'
+      ctx.fillRect(100, 40, 10, 10)
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+      let redMin = canvas.width
+      let redMax = -1
+      for (let y = 40; y <= 49; y++) {
+        for (let x = 0; x < canvas.width; x++) {
+          const i = (y * canvas.width + x) * 4
+          if (data[i] > 200 && data[i + 1] < 60 && data[i + 2] < 60) {
+            if (x < redMin) redMin = x
+            if (x > redMax) redMax = x
+          }
+        }
+      }
+      assert.strictEqual(redMin, 100)
+      assert.strictEqual(redMax, 109)
+      assert.strictEqual(redMax - redMin + 1, 10)
+    })
+
+    it('leaves later text without a width limit at its natural width', function () {
+      const natural = draw('left', 0)
+      const canvas = createCanvas(300, 100)
+      const ctx = canvas.getContext('2d')
+      ctx.font = '20px sans-serif'
+      ctx.textAlign = 'left'
+      ctx.fillStyle = '#000'
+      ctx.fillText('HELLO', 100, 30, 40)
+      // The score drawn afterwards on the same baseline has no width limit:
+      // its left edge must be the natural (uncompressed) one, not pulled in
+      // by the transform used for the name.
+      ctx.fillText('HELLO', 0, 30)
+      const b = inkBounds(canvas)
+      assertApprox(b.minX, natural.minX, 1.5)
+    })
+
+    it('compresses strokeText around its anchor too', function () {
+      const canvas = createCanvas(300, 100)
+      const ctx = canvas.getContext('2d')
+      ctx.font = '20px sans-serif'
+      ctx.textBaseline = 'alphabetic'
+      ctx.textAlign = 'center'
+      ctx.strokeStyle = '#000'
+      ctx.lineWidth = 1
+      ctx.strokeText('HELLO', 100, 30, 40)
+      const b = inkBounds(canvas)
+      assertApprox(b.minX, 81, 2)
+      assertApprox(b.maxX, 119, 2)
+      assertApprox(b.centerX, 100, 2)
+    })
+  })
+
   it('Context2d#currentTransform', function () {
     const canvas = createCanvas(20, 20)
     const ctx = canvas.getContext('2d')
